@@ -47,6 +47,7 @@
 
 ### Management
 - Drag-and-drop model upload (`.pth` / `.pt` / `.onnx` + companion `.index` files), one active model at a time
+- Search public Hugging Face models from the model bay, read each repository's `README.md`, preview audio/video files stored in the repo, and explicitly import supported checkpoints (up to 4 GB)
 - Model metadata badges: RVC version, target sample rate, F0 support, index presence, device
 - Session settings for light/dark theme, transport profiles, Silence Saver, and ONNX / PyTorch / GPU / CUDA runtime visibility
 - **RVC readiness** in Models and Settings lists required packages and HuBERT, optional F0 weights, installation guidance and recheck. Detection is not an inference test; loading a real model verifies execution. Reconnecting refreshes capabilities and presets without resetting voice or transport settings.
@@ -258,6 +259,9 @@ Single-letter shortcuts stay out of the way while you type in a field, and switc
 | `POST` | `/api/github/star` | Star this repository after an explicit same-device browser action |
 | `GET` | `/api/models/` | List uploaded models |
 | `POST` | `/api/models/upload` | Upload a model file |
+| `GET` | `/api/models/catalog/search?query=RVC` | Search public Hugging Face repositories with supported model files |
+| `GET` | `/api/models/catalog/model?repo_id=owner/model` | Read model metadata, README, and repository demo media |
+| `POST` | `/api/models/catalog/import` | Download one selected checkpoint or index file from Hugging Face |
 | `DELETE` | `/api/models/{name}` | Delete a model |
 | `POST` | `/api/models/{name}/activate` | Activate a model |
 | `POST` | `/api/models/deactivate` | Deactivate the current model |

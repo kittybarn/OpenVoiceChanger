@@ -1,7 +1,10 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { CircleX, LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { CircleX, Download, ExternalLink, LoaderCircle, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 import {
   fetchModels,
+  searchHubModels,
+  fetchHubModel,
+  importHubModel,
   uploadModel,
   deleteModel,
   activateModel,
@@ -46,8 +49,65 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [error, setError] = useState(null);
   const [dragActive, setDragActive] = useState(false);
+  const [hubQuery, setHubQuery] = useState('RVC');
+  const [hubModels, setHubModels] = useState([]);
+  const [hubLoading, setHubLoading] = useState(false);
+  const [hubError, setHubError] = useState(null);
+  const [selectedHubModel, setSelectedHubModel] = useState(null);
+  const [hubDetailLoading, setHubDetailLoading] = useState(false);
+  const [importingFile, setImportingFile] = useState(null);
 
   const fileInputRef = useRef(null);
+
+  const loadHubModels = useCallback(async (query = 'RVC') => {
+    setHubLoading(true);
+    setHubError(null);
+    try {
+      const found = await searchHubModels(query.trim(), 24);
+      setHubModels(Array.isArray(found) ? found : []);
+    } catch (err) {
+      setHubError(err.message || 'Could not search Hugging Face');
+    } finally {
+      setHubLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (active) loadHubModels('RVC');
+  }, [active, loadHubModels]);
+
+  const openHubModel = async (repoId) => {
+    setSelectedHubModel(null);
+    setHubDetailLoading(true);
+    setHubError(null);
+    try {
+      setSelectedHubModel(await fetchHubModel(repoId));
+    } catch (err) {
+      setHubError(err.message || 'Could not load the model card');
+    } finally {
+      setHubDetailLoading(false);
+    }
+  };
+
+  const handleHubImport = async (model, file) => {
+    const sizeText = file.size == null ? 'unknown size' : formatBytes(file.size);
+    const confirmed = window.confirm(
+      `Download ${file.name} (${sizeText}) from ${model.id} into your local model bay?`
+    );
+    if (!confirmed) return;
+    const key = `${model.id}/${file.name}`;
+    setImportingFile(key);
+    setHubError(null);
+    try {
+      await importHubModel({ repo_id: model.id, revision: model.sha, filename: file.name });
+      await loadModels();
+      setHubError(null);
+    } catch (err) {
+      setHubError(err.message || 'Could not import the model');
+    } finally {
+      setImportingFile(null);
+    }
+  };
 
   const loadModels = useCallback(async () => {
     setLoading(true);
@@ -265,6 +325,161 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
               />
             </div>
           </>
+        )}
+      </div>
+
+      <div className="mt-7 border-t border-line pt-6">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+          <div>
+            <p className="panel-kicker">Public model discovery</p>
+            <h3 className="text-lg font-semibold text-fg">Browse Hugging Face</h3>
+            <p className="mt-1 max-w-xl text-sm text-fg-subtle">
+              Search public repositories with downloadable RVC, ONNX, or index files. Review a model card and demos before importing.
+            </p>
+          </div>
+          <a
+            href="https://huggingface.co/models"
+            target="_blank"
+            rel="noreferrer"
+            className="chip-button inline-flex items-center gap-2 self-start sm:self-auto"
+          >
+            Hugging Face <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form
+          className="mt-4 flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setSelectedHubModel(null);
+            loadHubModels(hubQuery);
+          }}
+        >
+          <label className="sr-only" htmlFor="hub-model-search">Search model names</label>
+          <input
+            id="hub-model-search"
+            value={hubQuery}
+            onChange={(event) => setHubQuery(event.target.value)}
+            placeholder="Search model name, creator, or tags"
+            className="min-w-0 flex-1 rounded-md border border-line-strong bg-control px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--frost-focus)]"
+          />
+          <button type="submit" disabled={hubLoading} className="chip-button inline-flex items-center gap-2">
+            {hubLoading ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}
+            Search
+          </button>
+        </form>
+
+        {hubError && (
+          <div className="mt-3 flex items-start gap-2 rounded-md border border-danger-line bg-danger-bg p-3">
+            <CircleX className="mt-0.5 h-4 w-4 flex-shrink-0 text-danger-fg" aria-hidden="true" />
+            <p className="text-sm text-danger-fg">{hubError}</p>
+          </div>
+        )}
+
+        <div className="mt-4 grid gap-3 lg:grid-cols-2">
+          {hubLoading && hubModels.length === 0 ? (
+            <div className="flex items-center justify-center py-10 lg:col-span-2">
+              <LoaderCircle className="h-5 w-5 animate-spin text-fg-subtle" aria-hidden="true" />
+            </div>
+          ) : hubModels.length === 0 ? (
+            <p className="rounded-lg border border-line bg-raised px-4 py-6 text-center text-sm text-fg-subtle lg:col-span-2">
+              No supported voice model files found. Try a broader search such as “voice” or “RVC”.
+            </p>
+          ) : hubModels.map((model) => (
+            <article key={model.id} className="rounded-lg border border-line bg-raised p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h4 className="truncate text-sm font-semibold text-fg" title={model.id}>{model.id}</h4>
+                  <p className="mt-1 text-xs text-fg-subtle">
+                    {(model.downloads || 0).toLocaleString()} downloads · {(model.likes || 0).toLocaleString()} likes
+                    {model.license ? ` · ${model.license}` : ''}
+                  </p>
+                </div>
+                <MetaBadge>{model.files?.length || 0} files</MetaBadge>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {(model.tags || []).slice(0, 5).map((tag) => <MetaBadge key={tag}>{tag}</MetaBadge>)}
+              </div>
+              <div className="mt-4 flex items-center gap-2">
+                <button type="button" onClick={() => openHubModel(model.id)} className="chip-button">
+                  View card and demos
+                </button>
+                <a href={model.url} target="_blank" rel="noreferrer" aria-label={`Open ${model.id} on Hugging Face`} className="frost-control inline-flex h-9 w-9 items-center justify-center rounded-md text-fg-muted">
+                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                </a>
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {(hubDetailLoading || selectedHubModel) && (
+          <div className="mt-4 rounded-lg border border-line-strong bg-sunken p-4 sm:p-5">
+            {hubDetailLoading ? (
+              <div className="flex items-center gap-2 py-4 text-sm text-fg-subtle">
+                <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading model card…
+              </div>
+            ) : selectedHubModel && (
+              <>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="panel-kicker">Model card</p>
+                    <h4 className="break-all text-base font-semibold text-fg">{selectedHubModel.id}</h4>
+                    {selectedHubModel.description && <p className="mt-2 text-sm text-fg-secondary">{selectedHubModel.description}</p>}
+                  </div>
+                  <a href={selectedHubModel.url} target="_blank" rel="noreferrer" className="chip-button inline-flex items-center gap-2">
+                    Open on Hub <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+
+                {selectedHubModel.media?.length > 0 && (
+                  <div className="mt-5">
+                    <h5 className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-muted">Repository demos</h5>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {selectedHubModel.media.map((media) => (
+                        <div key={media.url} className="min-w-0 rounded-md border border-line bg-raised p-3">
+                          <p className="mb-2 truncate text-xs text-fg-subtle" title={media.name}>{media.name}</p>
+                          {media.kind === 'video' ? (
+                            <video controls preload="none" className="max-h-64 w-full rounded" src={media.url} />
+                          ) : (
+                            <audio controls preload="none" className="w-full" src={media.url} />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-5">
+                  <h5 className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-muted">Import a supported file</h5>
+                  <div className="flex flex-wrap gap-2">
+                    {(selectedHubModel.files || []).map((file) => {
+                      const key = `${selectedHubModel.id}/${file.name}`;
+                      return (
+                        <button
+                          key={file.name}
+                          type="button"
+                          onClick={() => handleHubImport(selectedHubModel, file)}
+                          disabled={Boolean(importingFile)}
+                          className="chip-button inline-flex max-w-full items-center gap-2 disabled:opacity-60"
+                          title={file.size == null ? file.name : `${file.name} · ${formatBytes(file.size)}`}
+                        >
+                          {importingFile === key ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Download className="h-3.5 w-3.5" aria-hidden="true" />}
+                          <span className="max-w-[260px] truncate">{file.name}</span>
+                          {file.size != null && <span className="text-fg-faint">{formatBytes(file.size)}</span>}
+                        </button>
+                      );
+                    })}
+                    {selectedHubModel.files?.length === 0 && <p className="text-sm text-fg-subtle">No supported checkpoint files found in this repository.</p>}
+                  </div>
+                </div>
+
+                <details className="mt-5 rounded-md border border-line bg-raised">
+                  <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium text-fg-secondary">Read README.md model card</summary>
+                  <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words border-t border-line p-3 font-mono text-xs leading-relaxed text-fg-muted">{selectedHubModel.readme || 'No README.md model card.'}</pre>
+                </details>
+              </>
+            )}
+          </div>
         )}
       </div>
 

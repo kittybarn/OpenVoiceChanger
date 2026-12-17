@@ -1,11 +1,34 @@
 import asyncio
 import logging
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field
+
+from backend.services import hf_catalog
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/models", tags=["models"])
+
+
+class HubImportRequest(BaseModel):
+    repo_id: str = Field(min_length=3, max_length=193)
+    revision: str = Field(min_length=1, max_length=128)
+    filename: str = Field(min_length=1, max_length=512)
+
+
+class LocalUpload:
+    """Async file-like adapter for ModelManager's streaming upload method."""
+
+    def __init__(self, path: Path):
+        self._file = path.open("rb")
+
+    async def read(self, size=-1):
+        return self._file.read(size)
+
+    def close(self):
+        self._file.close()
 
 # Activating a model runs torch.load, loads HuBERT and does a warm-up
 # inference — seconds to a minute of pure CPU work. Calling that directly from
@@ -21,6 +44,65 @@ def _get_manager(request: Request):
     if manager is None:
         raise HTTPException(status_code=503, detail="Model manager not initialized")
     return manager
+
+
+@router.get("/catalog/search")
+async def search_hub_models(query: str = "RVC", limit: int = 24) -> list[dict]:
+    """Search public Hugging Face repositories that contain supported files."""
+    try:
+        return await asyncio.to_thread(hf_catalog.search_models, query, limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/catalog/model")
+async def get_hub_model(repo_id: str) -> dict:
+    """Load a Hub model card and demo media metadata."""
+    try:
+        return await asyncio.to_thread(hf_catalog.get_model, repo_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/catalog/import")
+async def import_hub_model(request: Request, selection: HubImportRequest) -> dict:
+    """Download one explicitly selected Hub file into the local model bay."""
+    manager = _get_manager(request)
+    names = {item.get("name") for item in manager.list_models()}
+    try:
+        temp_path, target_name = await asyncio.to_thread(
+            hf_catalog.download_model_file,
+            selection.repo_id,
+            selection.revision,
+            selection.filename,
+            names,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    upload = LocalUpload(temp_path)
+    try:
+        meta = await manager.upload_model(target_name, upload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to register imported Hub model")
+        raise HTTPException(status_code=500, detail="Downloaded file could not be added to the model bay") from exc
+    finally:
+        upload.close()
+        temp_path.unlink(missing_ok=True)
+
+    return {"model": meta, "repo_id": selection.repo_id}
 
 
 @router.get("/")

@@ -76,6 +76,25 @@ export async function fetchModels() {
   return request('/models/');
 }
 
+export async function searchHubModels(query = 'RVC', limit = 24) {
+  const params = new URLSearchParams({ query, limit: String(limit) });
+  return request(`/models/catalog/search?${params.toString()}`, { timeoutMs: 30000 });
+}
+
+export async function fetchHubModel(repoId) {
+  const params = new URLSearchParams({ repo_id: repoId });
+  return request(`/models/catalog/model?${params.toString()}`, { timeoutMs: 30000 });
+}
+
+export async function importHubModel(selection, options = {}) {
+  return request('/models/catalog/import', {
+    ...options,
+    method: 'POST',
+    timeoutMs: 0,
+    body: JSON.stringify(selection),
+  });
+}
+
 export const fetchRuntimeSetup = (options = {}) => request('/runtime-setup', options);
 export const installRuntime = (options = {}) => request('/runtime-setup/install', {
   ...options, method: 'POST', headers: { 'X-OpenVoiceChanger-Action': 'runtime-setup' },
