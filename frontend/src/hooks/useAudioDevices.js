@@ -34,9 +34,11 @@ export default function useAudioDevices() {
       // insecure origin exposing enumerateDevices but not getUserMedia), so
       // the capture problem must survive a successful enumeration.
       setError(support.supported ? null : support.reason);
+      return { inputDevices: inputs, outputDevices: outputs };
     } catch (err) {
       setError(err.message || 'Failed to enumerate audio devices.');
       console.error('Failed to enumerate audio devices:', err);
+      return { inputDevices: [], outputDevices: [] };
     }
   }, [support.supported, support.reason]);
 
@@ -63,9 +65,10 @@ export default function useAudioDevices() {
         }
       }
 
-      await enumerate();
+      const devices = await enumerate();
 
       stream?.getTracks().forEach((t) => t.stop());
+      return devices;
     } catch (err) {
       setError(err.message || 'Failed to refresh audio devices.');
       console.error('Failed to refresh audio devices:', err);

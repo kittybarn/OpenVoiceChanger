@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { LoaderCircle, Pause, Play, RefreshCw } from 'lucide-react';
 
 function AudioControls({
@@ -16,6 +16,17 @@ function AudioControls({
   const [selectedOutput, setSelectedOutput] = useState('');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState(null);
+  const requestedMicName = new URLSearchParams(window.location.search).get('audiopadMic') || '';
+  const requestedOutputName = new URLSearchParams(window.location.search).get('audiopadOutput') || '';
+
+  const requestedMic = devices.inputDevices.find((device) => device.label === requestedMicName);
+  const requestedOutput = devices.outputDevices.find((device) => device.label === requestedOutputName)
+    || (!requestedOutputName && devices.outputDevices.find((device) => /cable input.*(vb-audio|virtual cable)/i.test(device.label)));
+
+  useEffect(() => {
+    if (requestedMic) setSelectedInput(requestedMic.deviceId);
+    if (requestedOutput) setSelectedOutput(requestedOutput.deviceId);
+  }, [requestedMic?.deviceId, requestedOutput?.deviceId]);
 
   const outputSelectable = devices.outputSelectionSupported !== false;
   const captureSupported = devices.captureSupported !== false;
@@ -30,8 +41,29 @@ function AudioControls({
     setStarting(true);
     onStartingChange?.(true);
     try {
-      await devices.refresh?.();
-      await pipeline.start(selectedInput || undefined, selectedOutput || undefined);
+      if (requestedOutputName && !outputSelectable) {
+        throw new Error('This browser cannot route audio to AudioPad’s mic endpoint. Open Voice Studio in Chrome or Edge to select it.');
+      }
+      const refreshed = await devices.refresh?.();
+      const inputs = refreshed?.inputDevices || devices.inputDevices;
+      const outputs = refreshed?.outputDevices || devices.outputDevices;
+      const resolvedInput = requestedMicName
+        ? inputs.find((device) => device.label === requestedMicName)?.deviceId
+        : selectedInput;
+      const resolvedOutput = requestedOutputName
+        ? outputs.find((device) => device.label === requestedOutputName)?.deviceId
+        : outputs.find((device) => /cable input.*(vb-audio|virtual cable)/i.test(device.label))?.deviceId || selectedOutput;
+
+      if (requestedMicName && !inputs.some((device) => device.deviceId === resolvedInput)) {
+        throw new Error('AudioPad’s microphone was not found. Check browser microphone permission, then refresh devices.');
+      }
+      if (requestedOutputName && outputSelectable && !outputs.some((device) => device.deviceId === resolvedOutput)) {
+        throw new Error('AudioPad’s shared mic cable was not found. Refresh devices and select the AudioPad mic endpoint.');
+      }
+
+      if (resolvedInput) setSelectedInput(resolvedInput);
+      if (resolvedOutput) setSelectedOutput(resolvedOutput);
+      await pipeline.start(resolvedInput || undefined, resolvedOutput || undefined);
     } catch (err) {
       setError(err.message || 'Failed to start audio pipeline');
     } finally {
@@ -122,6 +154,25 @@ function AudioControls({
               This browser has no <code className="text-fg-subtle">AudioContext.setSinkId</code> —
               output follows the system default device. Choose the device in your OS sound settings.
             </p>
+          )}
+          {requestedOutputName && (
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (requestedMic) setSelectedInput(requestedMic.deviceId);
+                  if (requestedOutput) setSelectedOutput(requestedOutput.deviceId);
+                }}
+                disabled={pipeline.isRunning || !outputSelectable || !requestedOutput}
+                className="chip-button disabled:cursor-not-allowed disabled:opacity-50"
+                title={requestedOutput ? `Use ${requestedOutput.label} as the single AudioPad mic endpoint` : 'Refresh devices after granting microphone permission'}
+              >
+                {requestedOutput ? 'Use AudioPad mic endpoint' : 'Refresh to find AudioPad mic'}
+              </button>
+              <p className="mt-2 text-[11px] text-fg-faint">
+                Voice conversion goes to AudioPad's shared mic cable. Keep Windows speaker output unchanged.
+              </p>
+            </div>
           )}
         </div>
       </div>
