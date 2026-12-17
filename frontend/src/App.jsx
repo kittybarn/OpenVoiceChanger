@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Settings2 } from 'lucide-react';
+import { Minus, Plus, RotateCcw, Settings2 } from 'lucide-react';
 import Layout from './components/Layout';
 import StatusIndicator from './components/StatusIndicator';
 import AudioControls from './components/AudioControls';
+import AudioPadSetup from './components/AudioPadSetup';
+import Soundboard from './components/Soundboard';
 import GlobalSettings from './components/GlobalSettings';
 import ModelManager from './components/ModelManager';
 import MonitorDisplay from './components/MonitorDisplay';
@@ -33,6 +35,7 @@ import { buildTabUrl, readTabFromSearch } from './lib/navigation';
 import { shouldTriggerShortcut } from './lib/shortcuts';
 import { applyTheme, readAppliedTheme, storeTheme } from './lib/theme';
 import { FALLBACK_F0_METHODS, normalizeF0Capabilities } from './lib/f0Methods';
+import { setAudioPadVoiceProcessing } from './lib/audioPad';
 
 const GLOBAL_SETTINGS_STORAGE_KEY = 'ovc_global_settings';
 const VOICE_STORAGE_KEY = 'ovc_voice_v2';
@@ -223,6 +226,7 @@ export default function App() {
     () => new URLSearchParams(window.location.search).has('settings')
   );
   const [voice, setVoice] = useState(loadInitialVoice);
+  const [audioPadRoute, setAudioPadRoute] = useState(null);
   const [effects, setEffects] = useState(loadInitialEffects);
   const [activePresetId, setActivePresetId] = useState(null);
   // Full conversion bypass. Deliberately not persisted: a monitoring toggle
@@ -465,6 +469,13 @@ export default function App() {
     setVoice((prev) => ({ ...prev, ...partial }));
   }, []);
 
+  const handleAudioPadRouteChange = useCallback((route) => {
+    setAudioPadRoute(route);
+  }, []);
+  const handleVoiceProcessingChange = useCallback((enabled) => (
+    setAudioPadVoiceProcessing(enabled)
+  ), []);
+
   // Accepts a rack or an updater over the previous rack (see EffectsRack).
   const handleEffectsChange = useCallback((nextEffects) => {
     setActivePresetId(null);
@@ -600,41 +611,103 @@ export default function App() {
       )}
       headerActions={headerActions}
     >
-      <div {...panelProps('studio')} className="space-y-5 animate-fade-in-up">
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="space-y-5">
+      <div {...panelProps('studio')} className="space-y-4 animate-fade-in-up">
+        <AudioPadSetup onRouteChange={handleAudioPadRouteChange} />
+
+        <section className="panel p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="panel-kicker">Voice changer</p>
+              <h2 className="panel-title">Choose a voice and go live</h2>
+            </div>
+            <span className="rounded border border-line bg-control px-2.5 py-1 text-[11px] font-medium text-fg-muted">
+              {activeModel ? `AI voice · ${activeModel}` : 'Standard voice effects'}
+            </span>
+          </div>
+          <div className="mt-4">
+            <PresetBar
+              refreshRevision={capabilitiesRevision}
+              activePresetId={activePresetId}
+              onApplyPreset={applyPreset}
+              getCurrentSettings={getCurrentSettings}
+            />
+          </div>
+          <label className="mt-5 block text-sm font-medium text-fg">
+            Voice pitch <span className="ml-2 font-mono text-fg-secondary">{voice.pitch > 0 ? '+' : ''}{voice.pitch} st</span>
+            <input
+              type="range"
+              min="-12"
+              max="12"
+              step="1"
+              value={voice.pitch}
+              onChange={(event) => handleVoiceChange({ pitch: Number(event.target.value) })}
+              aria-label="Voice pitch"
+              className="mt-3 w-full"
+            />
+          </label>
+          <div className="mt-2 flex items-center justify-between text-xs text-fg-faint">
+            <span>Lower</span><span>Natural</span><span>Higher</span>
+          </div>
+          <div className="mt-3 flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleVoiceChange({ pitch: Math.max(-12, voice.pitch - 1) })}
+              aria-label="Lower pitch by one semitone"
+              className="frost-control flex h-9 w-10 items-center justify-center text-fg-muted"
+            ><Minus className="h-4 w-4" aria-hidden="true" /></button>
+            <button
+              type="button"
+              onClick={() => handleVoiceChange({ pitch: 0 })}
+              className="chip-button inline-flex h-9 items-center gap-1.5 px-3"
+            ><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset pitch</button>
+            <button
+              type="button"
+              onClick={() => handleVoiceChange({ pitch: Math.min(12, voice.pitch + 1) })}
+              aria-label="Raise pitch by one semitone"
+              className="frost-control flex h-9 w-10 items-center justify-center text-fg-muted"
+            ><Plus className="h-4 w-4" aria-hidden="true" /></button>
+          </div>
+        </section>
+
+        <AudioControls
+          simple
+          devices={devices}
+          pipeline={pipeline}
+          wsStatus={wsStatus}
+          activeModel={activeModel}
+          onRetryConnection={retryNow}
+          updateBusy={updateBusy}
+          onStartingChange={setAudioStarting}
+          requestedMicName={audioPadRoute?.micName || ''}
+          requestedOutputName={audioPadRoute?.outputName || ''}
+          requireMicRoute={Boolean(audioPadRoute?.available)}
+          micRouteReady={Boolean(audioPadRoute?.ready)}
+          onVoiceProcessingChange={handleVoiceProcessingChange}
+        />
+
+        <details className="panel p-5">
+          <summary className="cursor-pointer text-sm font-semibold text-fg">Advanced voice controls</summary>
+          <div className="mt-5 space-y-5">
             <Visualizer
               getAnalysers={pipeline.getAnalysers}
               isRunning={pipeline.isRunning}
               theme={theme}
               active={tab === 'studio'}
             />
-            <AudioControls
-              devices={devices}
-              pipeline={pipeline}
-              wsStatus={wsStatus}
-              activeModel={activeModel}
-              bypass={bypass}
-              onBypassChange={setBypass}
-              onRetryConnection={retryNow}
-              updateBusy={updateBusy}
-              onStartingChange={setAudioStarting}
-            />
-            <Recorder pipeline={pipeline} />
-          </div>
-
-          <div className="space-y-5">
-            <MonitorDisplay
-              streamInfo={pipeline.streamInfo}
-              playbackStats={pipeline.playbackStats}
-              transport={wsHook.transport}
-              meters={pipeline.meters}
-              latency={latency}
-              latencyHistory={latencyHistory}
-              serverMs={serverMs}
-              serverStats={serverStats}
-              bypass={bypass}
-            />
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+              <Recorder pipeline={pipeline} />
+              <MonitorDisplay
+                streamInfo={pipeline.streamInfo}
+                playbackStats={pipeline.playbackStats}
+                transport={wsHook.transport}
+                meters={pipeline.meters}
+                latency={latency}
+                latencyHistory={latencyHistory}
+                serverMs={serverMs}
+                serverStats={serverStats}
+                bypass={bypass}
+              />
+            </div>
             <VoiceLab
               voice={voice}
               onChange={handleVoiceChange}
@@ -642,21 +715,17 @@ export default function App() {
               isRunning={pipeline.isRunning}
               f0Methods={runtimeConfig.f0Methods}
             />
+            <EffectsRack
+              effects={effects}
+              formantShift={voice.formant}
+              onEffectsChange={handleEffectsChange}
+            />
           </div>
-        </div>
+        </details>
+      </div>
 
-        <PresetBar
-          refreshRevision={capabilitiesRevision}
-          activePresetId={activePresetId}
-          onApplyPreset={applyPreset}
-          getCurrentSettings={getCurrentSettings}
-        />
-
-        <EffectsRack
-          effects={effects}
-          formantShift={voice.formant}
-          onEffectsChange={handleEffectsChange}
-        />
+      <div {...panelProps('soundboard')}>
+        <Soundboard active={tab === 'soundboard'} />
       </div>
 
       <div {...panelProps('models')} className="mx-auto max-w-4xl animate-fade-in-up">

@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Boxes, FileDown, Mic2 } from 'lucide-react';
+import { Boxes, FileDown, Mic2, Music2 } from 'lucide-react';
 
 // Ids match lib/navigation TAB_IDS; the matching panels in App carry
 // id="panel-<id>" and aria-labelledby="tab-<id>".
@@ -8,6 +8,11 @@ const TABS = [
     id: 'studio',
     label: 'Studio',
     Icon: Mic2,
+  },
+  {
+    id: 'soundboard',
+    label: 'Soundboard',
+    Icon: Music2,
   },
   {
     id: 'models',
@@ -102,7 +107,7 @@ export default function Layout({ children, tab, onTabChange, statusSlot = null, 
                   OpenVoiceChanger
                 </h1>
                 <p className="text-[11px] font-medium text-fg-subtle">
-                  Realtime Voice Studio
+                  Voice changer & soundboard
                 </p>
               </div>
             </div>

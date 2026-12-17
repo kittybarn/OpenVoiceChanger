@@ -11,13 +11,20 @@ function AudioControls({
   onRetryConnection,
   updateBusy = false,
   onStartingChange,
+  simple = false,
+  requestedMicName: requestedMicNameProp,
+  requestedOutputName: requestedOutputNameProp,
+  requireMicRoute = false,
+  micRouteReady = true,
+  onVoiceProcessingChange,
 }) {
   const [selectedInput, setSelectedInput] = useState('');
   const [selectedOutput, setSelectedOutput] = useState('');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState(null);
-  const requestedMicName = new URLSearchParams(window.location.search).get('audiopadMic') || '';
-  const requestedOutputName = new URLSearchParams(window.location.search).get('audiopadOutput') || '';
+  const params = new URLSearchParams(window.location.search);
+  const requestedMicName = requestedMicNameProp ?? params.get('audiopadMic') ?? '';
+  const requestedOutputName = requestedOutputNameProp ?? params.get('audiopadOutput') ?? '';
 
   const requestedMic = devices.inputDevices.find((device) => device.label === requestedMicName);
   const requestedOutput = devices.outputDevices.find((device) => device.label === requestedOutputName)
@@ -33,7 +40,8 @@ function AudioControls({
 
   // A voice model is optional: without one, the stream runs through the
   // server-side DSP chain (pitch + effects) instead.
-  const canStart = wsStatus === 'connected' && !pipeline.isRunning && captureSupported && !updateBusy;
+  const canStart = wsStatus === 'connected' && !pipeline.isRunning && captureSupported && !updateBusy
+    && (!requireMicRoute || micRouteReady);
 
   const handleStart = async () => {
     if (!canStart) return;
@@ -47,6 +55,9 @@ function AudioControls({
       const refreshed = await devices.refresh?.();
       const inputs = refreshed?.inputDevices || devices.inputDevices;
       const outputs = refreshed?.outputDevices || devices.outputDevices;
+      // The desktop host has already selected the Windows default mic for its
+      // one-cable route. Prefer its matching browser label when available;
+      // otherwise leave deviceId unset so getUserMedia uses that same default.
       const resolvedInput = requestedMicName
         ? inputs.find((device) => device.label === requestedMicName)?.deviceId
         : selectedInput;
@@ -54,17 +65,25 @@ function AudioControls({
         ? outputs.find((device) => device.label === requestedOutputName)?.deviceId
         : outputs.find((device) => /cable input.*(vb-audio|virtual cable)/i.test(device.label))?.deviceId || selectedOutput;
 
-      if (requestedMicName && !inputs.some((device) => device.deviceId === resolvedInput)) {
-        throw new Error('AudioPad’s microphone was not found. Check browser microphone permission, then refresh devices.');
-      }
       if (requestedOutputName && outputSelectable && !outputs.some((device) => device.deviceId === resolvedOutput)) {
         throw new Error('AudioPad’s shared mic cable was not found. Refresh devices and select the AudioPad mic endpoint.');
       }
 
       if (resolvedInput) setSelectedInput(resolvedInput);
       if (resolvedOutput) setSelectedOutput(resolvedOutput);
+      if (requireMicRoute && onVoiceProcessingChange) {
+        const switched = await onVoiceProcessingChange(true);
+        if (!switched) throw new Error('The shared mic route could not switch to processed voice.');
+      }
       await pipeline.start(resolvedInput || undefined, resolvedOutput || undefined);
     } catch (err) {
+      if (requireMicRoute) {
+        try {
+          await onVoiceProcessingChange?.(false);
+        } catch {
+          // Keep the original start error visible; route cleanup is best effort.
+        }
+      }
       setError(err.message || 'Failed to start audio pipeline');
     } finally {
       setStarting(false);
@@ -72,10 +91,129 @@ function AudioControls({
     }
   };
 
-  const handleStop = () => {
+  const handleStop = async () => {
     setError(null);
     pipeline.stop();
+    try {
+      await onVoiceProcessingChange?.(false);
+    } catch {
+      setError('The voice stream stopped, but the raw microphone passthrough could not be restored.');
+    }
   };
+
+  if (simple) {
+    return (
+      <section className="panel p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="panel-kicker">Voice output</p>
+            <h2 className="panel-title">Ready for chat</h2>
+          </div>
+          <span className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+            pipeline.isRunning
+              ? 'border-ok-line bg-ok-bg text-ok-fg'
+              : wsStatus === 'connected'
+                ? 'border-line-strong bg-control text-fg-muted'
+                : 'border-warn-line bg-warn-bg text-warn-fg'
+          }`}>
+            {pipeline.isRunning ? 'Live' : wsStatus === 'connected' ? (activeModel ? 'AI model ready' : 'Effects ready') : 'Starting engine…'}
+          </span>
+        </div>
+
+        <p className="mt-3 text-sm text-fg-subtle">
+          {pipeline.isRunning
+            ? 'Your processed voice is going to the shared chat microphone.'
+            : requireMicRoute && !micRouteReady
+              ? 'Connect your default microphone first. Your speaker settings stay unchanged.'
+              : 'Choose Start. Your default microphone is processed and sent to the chat microphone.'}
+        </p>
+
+        {error && (
+          <div className="mt-3 rounded-md border border-danger-line bg-danger-bg p-3" role="alert">
+            <p className="text-sm text-danger-fg">{error}</p>
+          </div>
+        )}
+        {devices.error && !error && captureSupported && (
+          <p className="mt-3 text-xs text-warn-fg" role="status">{devices.error}</p>
+        )}
+
+        <div className="mt-4">
+          {!pipeline.isRunning ? (
+            <button
+              onClick={handleStart}
+              disabled={!canStart || starting}
+              data-tone="primary"
+              className="frost-control min-h-12 w-full px-5 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {starting ? 'Starting voice…' : 'Start voice changer'}
+            </button>
+          ) : (
+            <button
+              onClick={handleStop}
+              data-tone="danger"
+              className="frost-control min-h-12 w-full px-5 py-3 text-sm font-semibold"
+            >
+              Stop voice changer
+            </button>
+          )}
+        </div>
+
+        {requireMicRoute && !micRouteReady && (
+          <p className="mt-2 text-xs text-warn-fg" role="status">Finish the microphone setup above to enable Start.</p>
+        )}
+        {!pipeline.isRunning && wsStatus !== 'connected' && (
+          <div className="mt-3 flex items-center justify-between gap-3 text-xs text-fg-subtle">
+            <span>{wsStatus === 'connecting' ? 'Connecting to the local voice engine…' : 'Waiting for the local voice engine…'}</span>
+            <button onClick={onRetryConnection} className="chip-button" type="button">Retry</button>
+          </div>
+        )}
+
+        <details className="mt-4 border-t border-line pt-3">
+          <summary className="cursor-pointer text-xs font-medium text-fg-muted">Microphone and output options</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block text-xs font-medium text-fg-muted" htmlFor="audio-input-device">
+              Microphone
+              <select
+                id="audio-input-device"
+                value={selectedInput}
+                onChange={(event) => setSelectedInput(event.target.value)}
+                disabled={pipeline.isRunning}
+                className="native-select-safe mt-2 w-full rounded-lg border border-line-strong bg-input px-3 py-2.5 text-sm text-fg"
+              >
+                <option value="">Windows default microphone</option>
+                {devices.inputDevices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>{device.label || 'Microphone'}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-medium text-fg-muted" htmlFor="audio-output-device">
+              Send voice to
+              <select
+                id="audio-output-device"
+                value={outputSelectable ? selectedOutput : ''}
+                onChange={(event) => setSelectedOutput(event.target.value)}
+                disabled={pipeline.isRunning || !outputSelectable}
+                className="native-select-safe mt-2 w-full rounded-lg border border-line-strong bg-input px-3 py-2.5 text-sm text-fg"
+              >
+                <option value="">Default speaker</option>
+                {outputSelectable && devices.outputDevices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>{device.label || 'Audio output'}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <button
+            type="button"
+            onClick={() => devices.refresh?.().catch(() => {})}
+            disabled={pipeline.isRunning || devices.isRefreshing}
+            className="chip-button mt-2"
+          >
+            {devices.isRefreshing ? 'Refreshing devices…' : 'Refresh devices'}
+          </button>
+        </details>
+      </section>
+    );
+  }
 
   return (
     <section className="panel p-5">
