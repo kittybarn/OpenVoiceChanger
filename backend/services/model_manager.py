@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import re
@@ -36,6 +37,17 @@ def _sanitize_filename(name: str) -> str:
     return name
 
 
+def _sanitize_folder_name(name: str) -> str:
+    """Keep readable spaces while rejecting paths and Windows-special names."""
+    name = str(name).strip()
+    if not name or name in {".", ".."} or Path(name).name != name or len(name) > 80:
+        raise ValueError("Choose a valid folder name (up to 80 characters).")
+    safe = re.sub(r"[^\w .-]", "_", name).strip(" .")
+    if not safe or safe in {".", ".."}:
+        raise ValueError("Choose a valid folder name.")
+    return safe
+
+
 class ModelManager:
     """Manages voice conversion models: loading, unloading, and inference routing.
 
@@ -55,28 +67,32 @@ class ModelManager:
         self._scan_models()
 
     def _scan_models(self) -> None:
-        """Scan the models directory and register all valid model files."""
-        for path in self._models_dir.iterdir():
-            if path.is_file() and path.suffix in ALLOWED_EXTENSIONS:
+        """Scan root files and named voice folders for model files."""
+        for path in self._models_dir.rglob("*"):
+            if path.is_file() and path.suffix.lower() in ALLOWED_EXTENSIONS:
                 self._register_model(path)
         logger.info("Scanned %d model(s) in %s", len(self._known_models), self._models_dir)
 
     def _register_model(self, path: Path) -> dict:
         """Register a model file and return its metadata."""
-        has_index = self._find_index_file(path.name) is not None
+        folder_name = path.parent.name if path.parent != self._models_dir else ""
+        model_id = f"{folder_name}--{path.name}" if folder_name else path.name
+        has_index = (path.parent / f"{path.stem}.index").is_file()
         size_bytes = path.stat().st_size
         with self._lock:
-            details = self._known_models.get(path.name, {}).get("details")
+            details = self._known_models.get(model_id, {}).get("details")
             meta = {
-                "name": path.name,
-                "type": MODEL_TYPE_MAP.get(path.suffix, "unknown"),
+                "name": model_id,
+                "file_name": path.name,
+                "folder_name": folder_name,
+                "type": MODEL_TYPE_MAP.get(path.suffix.lower(), "unknown"),
                 "size_bytes": size_bytes,
                 "path": str(path),
                 "active": False,
                 "has_index": has_index,
                 "details": details,
             }
-            self._known_models[path.name] = meta
+            self._known_models[model_id] = meta
             return {**meta}
 
     def list_models(self) -> list[dict]:
@@ -90,12 +106,12 @@ class ModelManager:
                 **meta,
                 "active": name == active,
                 # Recomputed live so index files uploaded later are reflected.
-                "has_index": self._find_index_file(name) is not None,
+                "has_index": (Path(meta["path"]).parent / f"{Path(meta['path']).stem}.index").is_file(),
             }
             models.append(entry)
         return models
 
-    async def upload_model(self, name: str, file: UploadFile) -> dict:
+    async def upload_model(self, name: str, file: UploadFile, folder_name: str | None = None) -> dict:
         """Save an uploaded model file and register it.
 
         Args:
@@ -115,7 +131,13 @@ class ModelManager:
             allowed = ", ".join(sorted(ALLOWED_EXTENSIONS | COMPANION_EXTENSIONS))
             raise ValueError(f"Unsupported file type '{ext}'. Allowed: {allowed}")
 
-        dest = self._models_dir / safe_name
+        if folder_name:
+            safe_folder = _sanitize_folder_name(folder_name)
+            destination_dir = self._models_dir / safe_folder
+            destination_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            destination_dir = self._models_dir
+        dest = destination_dir / safe_name
 
         # Stream to disk in chunks to handle large files
         chunk_size = 1024 * 1024  # 1 MB
@@ -233,13 +255,37 @@ class ModelManager:
         }
 
     def _find_index_file(self, model_name: str) -> str | None:
-        """Look for a .index file matching the model name."""
-        stem = Path(model_name).stem
-        for ext in (".index",):
-            candidate = self._models_dir / f"{stem}{ext}"
-            if candidate.exists():
-                return str(candidate)
-        return None
+        """Find the companion .index beside a registered model file."""
+        meta = self._known_models.get(model_name)
+        if meta:
+            path = Path(meta["path"])
+            candidate = path.parent / f"{path.stem}.index"
+            return str(candidate) if candidate.is_file() else None
+        candidate = self._models_dir / f"{Path(model_name).stem}.index"
+        return str(candidate) if candidate.is_file() else None
+
+    def save_folder_preset(self, folder_name: str, preset: dict) -> None:
+        safe_folder = _sanitize_folder_name(folder_name)
+        folder = (self._models_dir / safe_folder).resolve()
+        if folder.parent != self._models_dir.resolve() or not folder.is_dir():
+            raise FileNotFoundError("Model folder not found")
+        (folder / "voicepad-preset.json").write_text(
+            json.dumps(preset, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    def get_folder_preset(self, folder_name: str) -> dict | None:
+        safe_folder = _sanitize_folder_name(folder_name)
+        folder = (self._models_dir / safe_folder).resolve()
+        if folder.parent != self._models_dir.resolve() or not folder.is_dir():
+            return None
+        preset_path = folder / "voicepad-preset.json"
+        if not preset_path.is_file():
+            return None
+        try:
+            payload = json.loads(preset_path.read_text(encoding="utf-8"))
+            return payload if isinstance(payload, dict) else None
+        except (OSError, json.JSONDecodeError):
+            return None
 
     def deactivate_model(self) -> None:
         """Deactivate and unload the current model."""

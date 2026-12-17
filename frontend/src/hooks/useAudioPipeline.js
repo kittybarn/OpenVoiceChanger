@@ -195,7 +195,7 @@ export default function useAudioPipeline(wsHook) {
   }, [finalizeRecording, setOnAudioReceived, meters]);
 
   const start = useCallback(
-    async (inputDeviceId, outputDeviceId) => {
+    async (inputDeviceId, outputDeviceId, { noiseSuppression = false } = {}) => {
       const support = getMediaDeviceSupport();
       if (!support.supported) {
         throw new Error(support.reason);
@@ -235,7 +235,7 @@ export default function useAudioPipeline(wsHook) {
           }
         }
 
-        const candidates = buildAudioConstraintCandidates(inputDeviceId, actualSampleRate);
+        const candidates = buildAudioConstraintCandidates(inputDeviceId, actualSampleRate, { noiseSuppression });
         let stream = null;
         let inputFallback = null;
         let lastError = null;

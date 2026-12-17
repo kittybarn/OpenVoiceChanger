@@ -85,10 +85,10 @@ export function isDeviceConstraintError(err) {
  * unplugged or claimed by another app; retrying with `ideal` and then with no
  * device preference at all keeps the studio usable instead of dead-ending.
  */
-export function buildAudioConstraintCandidates(deviceId, sampleRate) {
+export function buildAudioConstraintCandidates(deviceId, sampleRate, { noiseSuppression = false } = {}) {
   const base = {
     echoCancellation: false,
-    noiseSuppression: false,
+    noiseSuppression: Boolean(noiseSuppression),
     autoGainControl: false,
     channelCount: 1,
   };

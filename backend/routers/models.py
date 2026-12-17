@@ -2,7 +2,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from backend.services import hf_catalog
@@ -16,6 +16,10 @@ class HubImportRequest(BaseModel):
     repo_id: str = Field(min_length=3, max_length=193)
     revision: str = Field(min_length=1, max_length=128)
     filename: str = Field(min_length=1, max_length=512)
+
+
+class FolderPresetRequest(BaseModel):
+    settings: dict
 
 
 class LocalUpload:
@@ -129,6 +133,51 @@ async def upload_model(request: Request, file: UploadFile) -> dict:
         raise HTTPException(status_code=500, detail="Upload failed")
 
     return meta
+
+
+@router.post("/folder")
+async def upload_model_folder(
+    request: Request,
+    folder_name: str = Form(min_length=1, max_length=80),
+    files: list[UploadFile] = File(min_length=1),
+) -> dict:
+    """Install a named model folder containing a checkpoint and optional index."""
+    manager = _get_manager(request)
+    if not any(Path(file.filename or "").suffix.lower() in {".onnx", ".pth", ".pt"} for file in files):
+        raise HTTPException(status_code=400, detail="Choose a folder with a .pth, .pt, or .onnx model file.")
+    installed = []
+    try:
+        for file in files:
+            if not file.filename:
+                continue
+            installed.append(await manager.upload_model(file.filename, file, folder_name=folder_name))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Folder upload failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Model folder upload failed") from exc
+    installed_folder = next((item.get("folder_name") for item in installed if item.get("folder_name")), folder_name)
+    return {"folder_name": installed_folder, "files": installed}
+
+
+@router.put("/folders/{folder_name}/preset")
+async def save_folder_preset(request: Request, folder_name: str, payload: FolderPresetRequest) -> dict:
+    manager = _get_manager(request)
+    try:
+        await asyncio.to_thread(manager.save_folder_preset, folder_name, payload.settings)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"status": "saved", "folder_name": folder_name}
+
+
+@router.get("/folders/{folder_name}/preset")
+async def get_folder_preset(request: Request, folder_name: str) -> dict:
+    manager = _get_manager(request)
+    try:
+        preset = await asyncio.to_thread(manager.get_folder_preset, folder_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"settings": preset}
 
 
 @router.delete("/{name}")

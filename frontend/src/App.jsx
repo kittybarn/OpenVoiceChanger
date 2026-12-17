@@ -40,6 +40,7 @@ import { setAudioPadVoiceProcessing } from './lib/audioPad';
 const GLOBAL_SETTINGS_STORAGE_KEY = 'ovc_global_settings';
 const VOICE_STORAGE_KEY = 'ovc_voice_v2';
 const EFFECTS_STORAGE_KEY = 'ovc_effects_v2';
+const NOISE_SUPPRESSION_STORAGE_KEY = 'voicepad_noise_suppression';
 
 // Slider drags produce many changes per second; the payload goes out (and to
 // storage) once the user pauses for this long.
@@ -227,6 +228,9 @@ export default function App() {
   );
   const [voice, setVoice] = useState(loadInitialVoice);
   const [audioPadRoute, setAudioPadRoute] = useState(null);
+  const [noiseSuppression, setNoiseSuppression] = useState(
+    () => Boolean(readStored(NOISE_SUPPRESSION_STORAGE_KEY))
+  );
   const [effects, setEffects] = useState(loadInitialEffects);
   const [activePresetId, setActivePresetId] = useState(null);
   // Full conversion bypass. Deliberately not persisted: a monitoring toggle
@@ -475,6 +479,9 @@ export default function App() {
   const handleVoiceProcessingChange = useCallback((enabled) => (
     setAudioPadVoiceProcessing(enabled)
   ), []);
+  useEffect(() => {
+    writeStored(NOISE_SUPPRESSION_STORAGE_KEY, noiseSuppression);
+  }, [noiseSuppression]);
 
   // Accepts a rack or an updater over the previous rack (see EffectsRack).
   const handleEffectsChange = useCallback((nextEffects) => {
@@ -489,6 +496,12 @@ export default function App() {
     setEffects(effectsFromPresetSettings(preset));
     setActivePresetId(preset.id);
   }, []);
+
+  const handleFolderModelActivated = useCallback((folderName, settings) => {
+    if (settings && typeof settings === 'object') {
+      applyPreset({ id: `folder:${folderName}`, settings });
+    }
+  }, [applyPreset]);
 
   const getCurrentSettings = useCallback(
     () => presetSettingsFromVoice(voice, effects),
@@ -683,6 +696,8 @@ export default function App() {
           requireMicRoute={Boolean(audioPadRoute?.available)}
           micRouteReady={Boolean(audioPadRoute?.ready)}
           onVoiceProcessingChange={handleVoiceProcessingChange}
+          noiseSuppression={noiseSuppression}
+          onNoiseSuppressionChange={setNoiseSuppression}
         />
 
         <details className="panel p-5">
@@ -732,6 +747,8 @@ export default function App() {
         <ModelManager
           activeModel={activeModel}
           onActiveModelChange={setActiveModel}
+          onModelActivated={handleFolderModelActivated}
+          getCurrentSettings={getCurrentSettings}
           active={tab === 'models'}
         />
         <RuntimeReadiness readiness={runtimeConfig.runtime?.rvc} checking={runtimeChecking}

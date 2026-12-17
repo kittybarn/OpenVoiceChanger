@@ -6,10 +6,13 @@ import {
   fetchHubModel,
   importHubModel,
   uploadModel,
+  uploadModelFolder,
   deleteModel,
   activateModel,
   deactivateModel,
   getActiveModel,
+  saveModelFolderPreset,
+  fetchModelFolderPreset,
 } from '../lib/api';
 import { formatBytes } from '../lib/format';
 
@@ -40,7 +43,7 @@ function MetaBadge({ children, tone = 'default' }) {
 //
 // `active` is true while the Models tab is showing. The panel stays mounted
 // across tab switches, so this is what triggers a fresh listing on each visit.
-function ModelManager({ activeModel = null, onActiveModelChange, active = true }) {
+function ModelManager({ activeModel = null, onActiveModelChange, onModelActivated, getCurrentSettings, active = true }) {
   const [models, setModels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -58,6 +61,10 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
   const [importingFile, setImportingFile] = useState(null);
 
   const fileInputRef = useRef(null);
+  const folderInputRef = useRef(null);
+  const [folderName, setFolderName] = useState('');
+  const [folderFiles, setFolderFiles] = useState([]);
+  const [savedPresetFolder, setSavedPresetFolder] = useState('');
 
   const loadHubModels = useCallback(async (query = 'RVC') => {
     setHubLoading(true);
@@ -189,6 +196,26 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const handleFolderUpload = async () => {
+    if (!folderName.trim() || folderFiles.length === 0 || uploading) return;
+    const invalid = folderFiles.map(validateUploadFile).find(Boolean);
+    if (invalid) { setError(invalid); return; }
+    setUploading(true);
+    setError(null);
+    try {
+      const result = await uploadModelFolder(folderName.trim(), folderFiles, setUploadProgress);
+      setFolderName(result?.folder_name || folderName.trim());
+      setFolderFiles([]);
+      if (folderInputRef.current) folderInputRef.current.value = '';
+      await loadModels();
+    } catch (err) {
+      setError(err.message || 'Could not install the model folder.');
+    } finally {
+      setUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
   const handleDrop = (e) => {
     e.preventDefault();
     setDragActive(false);
@@ -202,6 +229,11 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
     try {
       await activateModel(name);
       syncActiveModel(name);
+      const model = models.find((item) => item.name === name);
+      if (model?.folder_name) {
+        const preset = await fetchModelFolderPreset(model.folder_name);
+        if (preset?.settings) onModelActivated?.(model.folder_name, preset.settings);
+      }
       await loadModels();
     } catch (err) {
       setError(err.message || 'Failed to activate model');
@@ -326,6 +358,24 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
             </div>
           </>
         )}
+      </div>
+
+      <div className="mt-4 grid gap-2 rounded-lg border border-line bg-raised p-3 sm:grid-cols-[1fr_1fr_auto]">
+        <label className="text-xs font-medium text-fg-muted">
+          Name this voice folder
+          <input value={folderName} onChange={(event) => setFolderName(event.target.value)} maxLength={80}
+            placeholder="e.g. Space Ranger" className="mt-1.5 w-full rounded-lg border border-line-strong bg-input px-3 py-2 text-sm text-fg" />
+        </label>
+        <label className="text-xs font-medium text-fg-muted">
+          Choose its files
+          <input ref={folderInputRef} type="file" multiple webkitdirectory="" directory="" accept=".pth,.pt,.onnx,.index"
+            onChange={(event) => setFolderFiles(Array.from(event.target.files || []))}
+            className="mt-1.5 block w-full text-xs text-fg-muted" />
+        </label>
+        <button type="button" onClick={handleFolderUpload} disabled={uploading || !folderName.trim() || !folderFiles.length}
+          className="frost-control self-end px-3 py-2 text-xs font-semibold disabled:opacity-50">
+          {uploading ? `Installing ${uploadProgress}%` : `Install ${folderFiles.length ? `(${folderFiles.length})` : 'folder'}`}
+        </button>
       </div>
 
       <div className="mt-7 border-t border-line pt-6">
@@ -524,8 +574,8 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
                       {isActive && (
                         <div className="h-2 w-2 flex-shrink-0 rounded-full bg-ok-solid" />
                       )}
-                      <span className="truncate text-base font-medium text-fg" title={name}>
-                        {name}
+                      <span className="truncate text-base font-medium text-fg" title={model.folder_name || name}>
+                        {model.folder_name || name}
                       </span>
                     </div>
 
@@ -560,6 +610,17 @@ function ModelManager({ activeModel = null, onActiveModelChange, active = true }
                         className="chip-button"
                       >
                         {isOperating ? 'Loading…' : 'Activate'}
+                      </button>
+                    )}
+
+                    {model.folder_name && (
+                      <button type="button" onClick={async () => {
+                        try {
+                          await saveModelFolderPreset(model.folder_name, getCurrentSettings?.() || {});
+                          setSavedPresetFolder(model.folder_name);
+                        } catch (err) { setError(err.message || 'Could not save the voice setup for this folder.'); }
+                      }} className="chip-button text-xs">
+                        {savedPresetFolder === model.folder_name ? 'Setup saved' : 'Save setup to folder'}
                       </button>
                     )}
 

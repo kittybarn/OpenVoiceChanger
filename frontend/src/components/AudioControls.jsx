@@ -17,6 +17,8 @@ function AudioControls({
   requireMicRoute = false,
   micRouteReady = true,
   onVoiceProcessingChange,
+  noiseSuppression = false,
+  onNoiseSuppressionChange,
 }) {
   const [selectedInput, setSelectedInput] = useState('');
   const [selectedOutput, setSelectedOutput] = useState('');
@@ -75,7 +77,7 @@ function AudioControls({
         const switched = await onVoiceProcessingChange(true);
         if (!switched) throw new Error('The shared mic route could not switch to processed voice.');
       }
-      await pipeline.start(resolvedInput || undefined, resolvedOutput || undefined);
+      await pipeline.start(resolvedInput || undefined, resolvedOutput || undefined, { noiseSuppression });
     } catch (err) {
       if (requireMicRoute) {
         try {
@@ -127,6 +129,20 @@ function AudioControls({
               ? 'Connect your default microphone first. Your speaker settings stay unchanged.'
               : 'Choose Start. Your default microphone is processed and sent to the chat microphone.'}
         </p>
+
+        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-raised p-3.5">
+          <input
+            type="checkbox"
+            checked={noiseSuppression}
+            onChange={(event) => onNoiseSuppressionChange?.(event.target.checked)}
+            disabled={pipeline.isRunning || starting}
+            className="mt-0.5 h-4 w-4 accent-[color:var(--frost-focus)]"
+          />
+          <span>
+            <span className="block text-sm font-medium text-fg">Noise suppression</span>
+            <span className="mt-0.5 block text-xs text-fg-subtle">Local microphone cleanup, applied when you start. No audio is sent to a noise-cancellation cloud service.</span>
+          </span>
+        </label>
 
         {error && (
           <div className="mt-3 rounded-md border border-danger-line bg-danger-bg p-3" role="alert">

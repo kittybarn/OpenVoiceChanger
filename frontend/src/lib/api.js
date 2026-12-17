@@ -163,6 +163,30 @@ export function uploadModel(file, onProgress) {
   });
 }
 
+export function uploadModelFolder(folderName, files, onProgress) {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append('folder_name', folderName);
+    files.forEach((file) => formData.append('files', file, file.name));
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/models/folder`);
+    xhr.responseType = 'text';
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total) onProgress?.(Math.min(99, Math.round(event.loaded / event.total * 100)));
+    };
+    xhr.onload = () => {
+      let data = null;
+      try { data = xhr.responseText ? JSON.parse(xhr.responseText) : null; } catch { /* non-JSON error */ }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve(data);
+      } else reject(new ApiError(data?.detail || `Folder upload failed: ${xhr.status}`, xhr.status, data));
+    };
+    xhr.onerror = () => reject(new ApiError('Folder upload failed: network error', 0, null));
+    xhr.send(formData);
+  });
+}
+
 export async function deleteModel(name) {
   return request(`/models/${encodeURIComponent(name)}`, {
     method: 'DELETE',
@@ -173,6 +197,16 @@ export async function activateModel(name) {
   return request(`/models/${encodeURIComponent(name)}/activate`, {
     method: 'POST',
   });
+}
+
+export async function saveModelFolderPreset(folderName, settings) {
+  return request(`/models/folders/${encodeURIComponent(folderName)}/preset`, {
+    method: 'PUT', body: JSON.stringify({ settings }),
+  });
+}
+
+export async function fetchModelFolderPreset(folderName) {
+  return request(`/models/folders/${encodeURIComponent(folderName)}/preset`);
 }
 
 export async function deactivateModel() {
