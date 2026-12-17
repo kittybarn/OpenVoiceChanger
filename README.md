@@ -40,6 +40,7 @@
 - **Stream diagnostics** separates capture chunk duration, queued audio, playback buffering, browser-reported output latency, dropped/timed-out frames, underruns and trimmed playback. Round trip measures WebSocket transport plus processing, not microphone-to-speaker latency. Counters reset with the stream/connection and update at low frequency.
 - Loaded-model inference failures mute output and show an error instead of falling back to the original voice. A failed output-device selection stops startup instead of using the default speakers.
 - Automatic reconnect with exponential back-off and a **Retry now** shortcut when the server goes away mid-session
+- AudioPad bridge: accepts loopback-only pitch updates so AudioPad's global Numpad pitch controls can change a live conversion stream; an `audiopadPitch` URL parameter seeds the studio pitch when opened from AudioPad
 
 ### Offline converter
 - Upload a whole audio file (wav / mp3 / flac / ogg / m4a) and render it through the active model + current Voice Lab settings + effect chain to a downloadable WAV; long renders can be cancelled midway

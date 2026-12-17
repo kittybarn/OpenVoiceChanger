@@ -7,7 +7,7 @@ from contextlib import nullcontext
 
 import numpy as np
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from backend.config import DEFAULT_F0_METHOD, settings
 from backend.security import is_origin_allowed
@@ -30,6 +30,34 @@ MAX_SILENCE_THRESHOLD_DB = -20.0
 DEFAULT_SILENCE_THRESHOLD_DB = -52.0
 DEFAULT_SILENCE_SAVER = True
 SILENCE_HOLD_MS = 180.0
+
+
+@router.post("/api/audiopad/pitch")
+async def set_audiopad_pitch(request: Request, payload: dict) -> dict:
+    """Accept a local AudioPad pitch update and apply it to active streams."""
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="AudioPad pitch control is loopback-only.")
+
+    origin = request.headers.get("origin")
+    if origin and not is_origin_allowed(
+        origin,
+        request.headers.get("host"),
+        settings.CORS_ORIGINS,
+        settings.ALLOW_ANY_ORIGIN,
+    ):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+
+    pitch = _bounded_float(payload.get("pitch_shift"), -12.0, 12.0)
+    if pitch is None:
+        raise HTTPException(status_code=422, detail="pitch_shift must be between -12 and 12 semitones.")
+
+    request.app.state.audiopad_pitch_shift = pitch
+    streams = getattr(request.app.state, "voice_pitch_connections", {})
+    for conn_state in streams.values():
+        conn_state["pitch_shift"] = pitch
+
+    return {"pitch_shift": pitch, "active_streams": len(streams)}
 
 
 def _bounded_int(value, minimum: int, maximum: int) -> int | None:
@@ -136,12 +164,21 @@ async def audio_websocket(websocket: WebSocket) -> None:
         "dsp_ms": 0.0,
         "mode": "dsp",
     }
+    connections = getattr(websocket.app.state, "voice_pitch_connections", None)
+    if connections is None:
+        connections = {}
+        websocket.app.state.voice_pitch_connections = connections
 
     try:
         # Wait for initial JSON config message
         config = await _receive_config(websocket, conn_state)
         if config is None:
             return
+
+        pitch_override = getattr(websocket.app.state, "audiopad_pitch_shift", None)
+        if pitch_override is not None:
+            conn_state["pitch_shift"] = pitch_override
+        connections[client_id] = conn_state
 
         logger.info("WebSocket %s configured: sr=%d, chunk=%d",
                      client_id, conn_state["sample_rate"], conn_state["chunk_size"])
@@ -161,6 +198,14 @@ async def audio_websocket(websocket: WebSocket) -> None:
                     conn_state["last_status_time"] = now
 
             elif "text" in message and message["text"]:
+                try:
+                    update = json.loads(message["text"])
+                    if isinstance(update, dict) and "pitch_shift" in update:
+                        pitch = _bounded_float(update["pitch_shift"], -12.0, 12.0)
+                        if pitch is not None:
+                            websocket.app.state.audiopad_pitch_shift = pitch
+                except json.JSONDecodeError:
+                    pass
                 _handle_json_message(message["text"], conn_state)
 
     except WebSocketDisconnect:
@@ -179,6 +224,7 @@ async def audio_websocket(websocket: WebSocket) -> None:
         except Exception:
             pass
     finally:
+        connections.pop(client_id, None)
         await asyncio.to_thread(model_manager.release_stream, conn_state["stream_id"])
 
 
@@ -495,6 +541,7 @@ async def _send_status(websocket: WebSocket, model_manager, conn_state: dict) ->
     )
     status = {
         "type": "status",
+        "pitch_shift": float(conn_state.get("pitch_shift", 0.0)),
         "latency_ms": round(conn_state["latency_ms"], 2),
         "model_ms": round(conn_state["model_ms"], 2),
         "dsp_ms": round(conn_state["dsp_ms"], 2),

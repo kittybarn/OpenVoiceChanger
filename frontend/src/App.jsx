@@ -172,7 +172,13 @@ function persistedRuntimeConfig(config) {
 
 function loadInitialVoice() {
   const stored = readStored(VOICE_STORAGE_KEY);
-  return stored ? { ...DEFAULT_VOICE, ...stored } : { ...DEFAULT_VOICE };
+  const initial = stored ? { ...DEFAULT_VOICE, ...stored } : { ...DEFAULT_VOICE };
+  const requestedPitch = new URLSearchParams(window.location.search).get('audiopadPitch');
+  if (requestedPitch !== null) {
+    const pitch = Number(requestedPitch);
+    if (Number.isFinite(pitch)) initial.pitch = Math.max(-12, Math.min(12, pitch));
+  }
+  return initial;
 }
 
 function loadInitialEffects() {
@@ -427,6 +433,12 @@ export default function App() {
       }
       if (msg.type === 'status' && msg.active_model !== undefined) {
         setActiveModel(msg.active_model);
+      }
+      if (msg.type === 'status' && Number.isFinite(msg.pitch_shift)) {
+        const pitch = Math.max(-12, Math.min(12, msg.pitch_shift));
+        setVoice((current) => Math.abs(current.pitch - pitch) < 0.01
+          ? current
+          : { ...current, pitch });
       }
     });
   }, [setOnSettingsResponse]);
